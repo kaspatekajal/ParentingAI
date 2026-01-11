@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environments
+venv/
+.venv/
+backend/venv/
+
+# Env files
+.env
+
+# Editor/OS
+.vscode/
+.idea/
+.DS_Store
+
+# Caches
+.pytest_cache/
+.mypy_cache/
+
+# Database files (keep data/.gitkeep in place)
+data/*.db
+*.sqlite3
+
+#Node.js
+frontend/node_modules/
