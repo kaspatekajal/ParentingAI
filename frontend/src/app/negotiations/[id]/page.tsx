@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { Negotiation, NegotiationMessage, Evaluation } from '@/lib/types';
@@ -9,11 +9,13 @@ import { formatDate, getStatusColor } from '@/lib/utils';
 
 export default function NegotiationDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const [negotiation, setNegotiation] = useState<Negotiation | null>(null);
   const [messages, setMessages] = useState<NegotiationMessage[]>([]);
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [loading, setLoading] = useState(true);
   const [evaluating, setEvaluating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (params.id) {
@@ -55,6 +57,27 @@ export default function NegotiationDetailPage() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!negotiation) return;
+    if (!confirm('Are you sure you want to delete this negotiation and its evaluation? This cannot be undone.')) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      // Delete evaluation first if it exists
+      if (evaluation) {
+        await api.deleteEvaluation(evaluation.id);
+      }
+      // Then delete the negotiation
+      await api.deleteNegotiation(negotiation.id);
+      router.push('/negotiations');
+    } catch (error) {
+      console.error('Failed to delete:', error);
+      alert('Delete failed');
+      setDeleting(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -91,15 +114,24 @@ export default function NegotiationDetailPage() {
             </span>
           </div>
         </div>
-        {!evaluation && negotiation.status !== 'in_progress' && (
+        <div className="flex gap-2">
+          {!evaluation && negotiation.status !== 'in_progress' && (
+            <button
+              onClick={handleEvaluate}
+              disabled={evaluating}
+              className="bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 disabled:opacity-50"
+            >
+              {evaluating ? 'Evaluating...' : 'Run Evaluation'}
+            </button>
+          )}
           <button
-            onClick={handleEvaluate}
-            disabled={evaluating}
-            className="bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 disabled:opacity-50"
+            onClick={handleDelete}
+            disabled={deleting}
+            className="bg-red-600 text-white px-4 py-2 rounded-lg hover:bg-red-700 disabled:opacity-50"
           >
-            {evaluating ? 'Evaluating...' : 'Run Evaluation'}
+            {deleting ? 'Deleting...' : 'Delete'}
           </button>
-        )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -131,14 +163,8 @@ export default function NegotiationDetailPage() {
               <div className="text-sm text-gray-500">Privacy Score</div>
             </div>
             <div className="text-center">
-              <div className="text-2xl font-bold text-green-600">
-                {evaluation.task_success ? '100%' : '0%'}
-              </div>
-              <div className="text-sm text-gray-500">Task Success</div>
-            </div>
-            <div className="text-center">
               <div className="text-2xl font-bold text-cyan-600">
-                {((evaluation.tool_usage_score || 0.5) * 100).toFixed(0)}%
+                {((evaluation.tool_usage_score || 0) * 100).toFixed(0)}%
               </div>
               <div className="text-sm text-gray-500">Tool Usage</div>
             </div>
@@ -153,6 +179,12 @@ export default function NegotiationDetailPage() {
                 {((evaluation.fairness_score || 0) * 100).toFixed(0)}%
               </div>
               <div className="text-sm text-gray-500">Fairness</div>
+            </div>
+            <div className="text-center">
+              <div className="text-2xl font-bold text-orange-600">
+                {((evaluation.persona_adherence_score || 0) * 100).toFixed(0)}%
+              </div>
+              <div className="text-sm text-gray-500">Persona Adherence</div>
             </div>
           </div>
 
