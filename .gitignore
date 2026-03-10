@@ -3,6 +3,9 @@ __pycache__/
 *.py[cod]
 *.pyo
 *.pyd
+*.egg-info/
+dist/
+build/
 
 # Virtual environments
 venv/
@@ -11,19 +14,38 @@ backend/venv/
 
 # Env files
 .env
+.env.*
+!.env.example
 
 # Editor/OS
 .vscode/
 .idea/
 .DS_Store
+*.swp
+*.swo
+*~
 
 # Caches
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
 
-# Database files (keep data/.gitkeep in place)
+# Database files
 data/*.db
 *.sqlite3
 
-#Node.js
+# Node.js
+node_modules/
 frontend/node_modules/
+
+# Next.js build output
+.next/
+frontend/.next/
+out/
+
+# Thesis folder
+thesis/
+
+# Large/generated data files
+*.pack.gz
+*.pack.gz.old
