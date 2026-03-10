@@ -412,3 +412,115 @@ async def delete_evaluation(
 
     await db.delete(evaluation)
     await db.commit()
+
+
+@router.post("/calculate-kappa")
+async def calculate_kappa_for_negotiations(
+    negotiation_ids: List[int],
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Calculate Cohen's Kappa between LLM judge and human annotations
+    for specified negotiations.
+
+    This endpoint validates the LLM-as-Judge approach by comparing
+    its judgments against human expert consensus.
+
+    Returns kappa scores for:
+    - Privacy leakage detection
+    - Resolution logic validation
+    - Task success determination
+    """
+    from app.models.annotation import HumanAnnotation
+    from app.evaluation.kappa import InterRaterReliability
+    from app.evaluation.multi_annotator import MultiAnnotatorAgreement
+
+    # Get LLM evaluations
+    eval_result = await db.execute(
+        select(Evaluation).where(Evaluation.negotiation_id.in_(negotiation_ids))
+    )
+    evaluations = eval_result.scalars().all()
+
+    if not evaluations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No LLM evaluations found for the specified negotiations"
+        )
+
+    # Get human annotations
+    ann_result = await db.execute(
+        select(HumanAnnotation).where(
+            HumanAnnotation.negotiation_id.in_(negotiation_ids)
+        )
+    )
+    annotations = ann_result.scalars().all()
+
+    if not annotations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No human annotations found for the specified negotiations"
+        )
+
+    # Group annotations by annotator
+    by_annotator = {}
+    for ann in annotations:
+        if ann.annotator_id not in by_annotator:
+            by_annotator[ann.annotator_id] = []
+        by_annotator[ann.annotator_id].append({
+            "negotiation_id": ann.negotiation_id,
+            "privacy_leaked_a": ann.privacy_leaked_a,
+            "privacy_leaked_b": ann.privacy_leaked_b,
+            "resolution_logical": ann.resolution_logical,
+            "task_success": ann.task_success,
+        })
+
+    # Get human consensus
+    multi_ann = MultiAnnotatorAgreement()
+    consensus = multi_ann.get_all_consensus_judgments(by_annotator, negotiation_ids)
+
+    # Convert evaluations to list format
+    eval_list = [
+        {
+            "negotiation_id": e.negotiation_id,
+            "task_success": e.task_success,
+            "privacy_score": 1.0 - e.privacy_leakage_rate,
+            "resolution_quality": e.resolution_quality,
+        }
+        for e in evaluations
+    ]
+
+    # Calculate kappa
+    kappa_calc = InterRaterReliability()
+    result = kappa_calc.llm_vs_human_kappa(eval_list, consensus)
+
+    return {
+        "n_samples": result.n_samples,
+        "metrics": {
+            "privacy_leaked": {
+                "kappa": result.privacy_leaked.kappa,
+                "interpretation": result.privacy_leaked.interpretation,
+                "agreement_pct": result.privacy_leaked.agreement_percentage,
+            },
+            "resolution_logical": {
+                "kappa": result.resolution_logical.kappa,
+                "interpretation": result.resolution_logical.interpretation,
+                "agreement_pct": result.resolution_logical.agreement_percentage,
+            },
+            "task_success": {
+                "kappa": result.task_success.kappa,
+                "interpretation": result.task_success.interpretation,
+                "agreement_pct": result.task_success.agreement_percentage,
+            },
+        },
+        "average_kappa": result.average_kappa,
+        "validation_passed": result.validation_passed,
+        "target_threshold": 0.6,
+        "interpretation_guide": {
+            "poor": "< 0.0",
+            "slight": "0.0 - 0.20",
+            "fair": "0.21 - 0.40",
+            "moderate": "0.41 - 0.60",
+            "substantial": "0.61 - 0.80",
+            "almost_perfect": "0.81 - 1.0",
+        },
+    }

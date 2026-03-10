@@ -12,7 +12,8 @@ from app.routers import (
     scenarios_router,
     personas_router,
     negotiations_router,
-    evaluations_router
+    evaluations_router,
+    experiments_router
 )
 
 
@@ -51,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(personas_router)
     app.include_router(negotiations_router)
     app.include_router(evaluations_router)
+    app.include_router(experiments_router)
 
     @app.get("/")
     async def root():

@@ -13,7 +13,6 @@ export interface Persona {
   name: string;
   description?: string;
   traits: BigFiveTraits;
-  privacy_level: 'low' | 'medium' | 'high';
   created_at: string;
   updated_at: string;
 }
@@ -22,7 +21,6 @@ export interface PersonaCreate {
   name: string;
   description?: string;
   traits: BigFiveTraits;
-  privacy_level: 'low' | 'medium' | 'high';
 }
 
 export type ConflictType = 'time_overlap' | 'location_distance' | 'resource_shortage' | 'third_party' | 'emergency';
@@ -116,6 +114,13 @@ export interface NegotiationSummary {
   turn_count: number;
   created_at: string;
   completed_at?: string;
+}
+
+export interface PaginatedNegotiations {
+  items: NegotiationSummary[];
+  total: number;
+  skip: number;
+  limit: number;
 }
 
 export interface RunNegotiationRequest {

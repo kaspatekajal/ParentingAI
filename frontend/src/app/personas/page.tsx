@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
 import { api } from '@/lib/api';
 import { Persona, BigFiveTraits } from '@/lib/types';
 import PersonaSliders, { PersonaTraitBadges } from '@/components/PersonaSliders';
@@ -47,7 +46,6 @@ export default function PersonasPage() {
     name: '',
     description: '',
     traits: DEFAULT_TRAITS,
-    privacy_level: 'medium' as 'low' | 'medium' | 'high',
   });
 
   useEffect(() => {
@@ -95,7 +93,6 @@ export default function PersonasPage() {
       name: '',
       description: '',
       traits: DEFAULT_TRAITS,
-      privacy_level: 'medium',
     });
     setShowCreate(false);
     setEditingPersona(null);
@@ -106,7 +103,6 @@ export default function PersonasPage() {
       name: persona.name,
       description: persona.description || '',
       traits: persona.traits,
-      privacy_level: persona.privacy_level,
     });
     setEditingPersona(persona);
     setShowCreate(true);
@@ -171,29 +167,15 @@ export default function PersonasPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Privacy Level</label>
-                <select
-                  value={formData.privacy_level}
-                  onChange={(e) => setFormData({ ...formData, privacy_level: e.target.value as 'low' | 'medium' | 'high' })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
-                >
-                  <option value="low">Low - Minimal filtering</option>
-                  <option value="medium">Medium - Standard filtering</option>
-                  <option value="high">High - Maximum filtering</option>
-                </select>
-              </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
+              <input
+                type="text"
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
+                required
+              />
             </div>
 
             <div>
@@ -244,13 +226,6 @@ export default function PersonasPage() {
             <div className="flex justify-between items-start mb-2">
               <div>
                 <h3 className="font-semibold text-gray-900">{persona.name}</h3>
-                <span className={`text-xs px-2 py-0.5 rounded-full ${
-                  persona.privacy_level === 'high' ? 'bg-red-100 text-red-700' :
-                  persona.privacy_level === 'medium' ? 'bg-yellow-100 text-yellow-700' :
-                  'bg-green-100 text-green-700'
-                }`}>
-                  {persona.privacy_level} privacy
-                </span>
               </div>
               <div className="flex gap-1">
                 <button

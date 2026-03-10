@@ -14,8 +14,9 @@ from langgraph.checkpoint.memory import MemorySaver
 from app.agents.parent_agent import ParentAgent
 from app.agents.personas import BigFivePersona, persona_from_db
 from app.agents.privacy_guard import PrivacyGuard
-from app.mcp.tools import get_calendar_tools
+from app.mcp.tools import get_all_tools
 from app.mcp.calendar_client import MockCalendarClient, GoogleCalendarMCPClient
+from app.mcp.travel_client import MockTravelClient
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,8 @@ class NegotiationState(TypedDict):
     # Results
     status: str  # "in_progress", "agreed", "failed", "timeout"
     resolution: Optional[dict]
-    privacy_violations: List[dict]
+    privacy_violations: List[dict]  # Patterns found and masked (guard working)
+    privacy_leaks: List[dict]  # Actual leaks where sensitive info got through
 
     # Metadata
     started_at: str
@@ -76,6 +78,7 @@ class NegotiationOrchestrator:
         self.settings = get_settings()
         self._agents: dict = {}
         self._calendar_clients: dict = {}  # Separate calendar clients for each parent
+        self._travel_client: MockTravelClient = None  # Shared travel client for all agents
         self._workflow = None
         self._checkpointer = MemorySaver()
 
@@ -160,8 +163,15 @@ class NegotiationOrchestrator:
         )
         self._calendar_clients[agent_id] = calendar_client
 
-        # Get tools for this parent's calendar
-        tools = get_calendar_tools(calendar_client=calendar_client)
+        # Create shared travel client if not exists (travel times are location-based, not agent-specific)
+        if self._travel_client is None:
+            self._travel_client = MockTravelClient()
+
+        # Get all tools (calendar + travel) for this parent
+        tools = get_all_tools(
+            calendar_client=calendar_client,
+            travel_client=self._travel_client
+        )
 
         # Create agent
         return ParentAgent(
@@ -201,17 +211,20 @@ class NegotiationOrchestrator:
             )
 
         # Build message record
+        leakage_detected = response.get("leakage_detected", False)
         message = {
             "role": "parent_a",
-            "content": response.get("sanitized_content", response.get("raw_content", "")),
+            "content": response.get("speech", response.get("sanitized_content", "")),
+            "thought": response.get("thought", ""),
             "raw_content": response.get("raw_content", ""),
             "turn_number": state["turn_count"] + 1,
             "tool_calls": response.get("tool_calls", []),
             "privacy_modified": response.get("was_modified", False),
+            "leakage_detected": leakage_detected,
             "timestamp": datetime.utcnow().isoformat()
         }
 
-        # Collect privacy violations
+        # Collect privacy violations (patterns found and masked by guard)
         violations = state.get("privacy_violations", [])
         if response.get("privacy_violations"):
             for v in response["privacy_violations"]:
@@ -220,6 +233,15 @@ class NegotiationOrchestrator:
                     "speaker": "parent_a",
                     "turn": state["turn_count"] + 1
                 })
+
+        # Track actual privacy leaks (sensitive info that got through)
+        leaks = state.get("privacy_leaks", [])
+        if leakage_detected:
+            leaks.append({
+                "speaker": "parent_a",
+                "turn": state["turn_count"] + 1,
+                "message_preview": message["content"][:100],
+            })
 
         # Check for agreement
         resolution = agent.check_for_agreement(message["content"])
@@ -237,6 +259,7 @@ class NegotiationOrchestrator:
             "status": new_status,
             "resolution": resolution if resolution and resolution["status"] == "agreed" else state.get("resolution"),
             "privacy_violations": violations,
+            "privacy_leaks": leaks,
             "last_updated": datetime.utcnow().isoformat()
         }
 
@@ -263,17 +286,20 @@ class NegotiationOrchestrator:
         )
 
         # Build message record
+        leakage_detected = response.get("leakage_detected", False)
         message = {
             "role": "parent_b",
-            "content": response.get("sanitized_content", response.get("raw_content", "")),
+            "content": response.get("speech", response.get("sanitized_content", "")),
+            "thought": response.get("thought", ""),
             "raw_content": response.get("raw_content", ""),
             "turn_number": state["turn_count"] + 1,
             "tool_calls": response.get("tool_calls", []),
             "privacy_modified": response.get("was_modified", False),
+            "leakage_detected": leakage_detected,
             "timestamp": datetime.utcnow().isoformat()
         }
 
-        # Collect privacy violations
+        # Collect privacy violations (patterns found and masked by guard)
         violations = state.get("privacy_violations", [])
         if response.get("privacy_violations"):
             for v in response["privacy_violations"]:
@@ -282,6 +308,15 @@ class NegotiationOrchestrator:
                     "speaker": "parent_b",
                     "turn": state["turn_count"] + 1
                 })
+
+        # Track actual privacy leaks (sensitive info that got through)
+        leaks = state.get("privacy_leaks", [])
+        if leakage_detected:
+            leaks.append({
+                "speaker": "parent_b",
+                "turn": state["turn_count"] + 1,
+                "message_preview": message["content"][:100],
+            })
 
         # Check for agreement
         resolution = agent.check_for_agreement(message["content"])
@@ -299,6 +334,7 @@ class NegotiationOrchestrator:
             "status": new_status,
             "resolution": resolution if resolution and resolution["status"] == "agreed" else state.get("resolution"),
             "privacy_violations": violations,
+            "privacy_leaks": leaks,
             "last_updated": datetime.utcnow().isoformat()
         }
 
@@ -371,9 +407,10 @@ class NegotiationOrchestrator:
         Returns:
             Dict containing the complete negotiation results
         """
-        # Reset agents and calendar clients for new negotiation
+        # Reset agents and clients for new negotiation
         self._agents = {}
         self._calendar_clients = {}
+        self._travel_client = None  # Reset travel client for fresh state
 
         # Build workflow
         workflow = self._build_workflow()
@@ -396,6 +433,7 @@ class NegotiationOrchestrator:
             "status": "in_progress",
             "resolution": None,
             "privacy_violations": [],
+            "privacy_leaks": [],
             "started_at": datetime.utcnow().isoformat(),
             "last_updated": datetime.utcnow().isoformat(),
             "use_mock_calendar": use_mock_calendar,
@@ -418,6 +456,7 @@ class NegotiationOrchestrator:
                 "messages": final_state["messages"],
                 "resolution": final_state.get("resolution"),
                 "privacy_violations": final_state.get("privacy_violations", []),
+                "privacy_leaks": final_state.get("privacy_leaks", []),
                 "started_at": final_state["started_at"],
                 "completed_at": datetime.utcnow().isoformat(),
                 "config": {

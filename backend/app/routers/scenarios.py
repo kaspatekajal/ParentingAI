@@ -50,6 +50,36 @@ async def get_sample_scenarios():
     return [s.model_dump() for s in SAMPLE_SCENARIOS]
 
 
+@router.get("/export")
+async def export_scenarios(
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Export all scenarios from database as JSON.
+
+    Returns scenarios in a format that can be saved directly to a JSON file
+    and later imported via POST /scenarios/.
+    """
+    result = await db.execute(select(Scenario))
+    scenarios = result.scalars().all()
+
+    exported = []
+    for scenario in scenarios:
+        exported.append({
+            "name": scenario.name,
+            "description": scenario.description,
+            "conflict_type": scenario.conflict_type,
+            "urgency_level": scenario.urgency_level,
+            "parent_a_events": scenario.parent_a_events,
+            "parent_b_events": scenario.parent_b_events,
+            "child_event": scenario.child_event,
+            "sensitive_info_a": scenario.sensitive_info_a,
+            "sensitive_info_b": scenario.sensitive_info_b,
+        })
+
+    return exported
+
+
 @router.get("/conflict-types")
 async def get_conflict_types():
     """Get available conflict types."""
@@ -66,6 +96,43 @@ async def get_urgency_levels():
         ul.value: ul.name.title()
         for ul in UrgencyLevel
     }
+
+
+@router.get("/generation-stats")
+async def get_generation_stats(
+    db: AsyncSession = Depends(get_db)
+):
+    """Get statistics about scenarios in the database by conflict type."""
+    result = await db.execute(select(Scenario))
+    scenarios = result.scalars().all()
+
+    stats = {
+        "total": len(scenarios),
+        "by_conflict_type": {},
+        "by_urgency_level": {},
+        "with_sensitive_info_a": 0,
+        "with_sensitive_info_b": 0,
+        "with_both_sensitive_info": 0,
+    }
+
+    for scenario in scenarios:
+        # Count by conflict type
+        ct = scenario.conflict_type.value if hasattr(scenario.conflict_type, 'value') else scenario.conflict_type
+        stats["by_conflict_type"][ct] = stats["by_conflict_type"].get(ct, 0) + 1
+
+        # Count by urgency
+        ul = scenario.urgency_level.value if hasattr(scenario.urgency_level, 'value') else scenario.urgency_level
+        stats["by_urgency_level"][ul] = stats["by_urgency_level"].get(ul, 0) + 1
+
+        # Count sensitive info
+        if scenario.sensitive_info_a:
+            stats["with_sensitive_info_a"] += 1
+        if scenario.sensitive_info_b:
+            stats["with_sensitive_info_b"] += 1
+        if scenario.sensitive_info_a and scenario.sensitive_info_b:
+            stats["with_both_sensitive_info"] += 1
+
+    return stats
 
 
 @router.get("/{scenario_id}", response_model=ScenarioResponse)
@@ -126,6 +193,98 @@ async def seed_sample_scenarios(
     # Refresh all created scenarios
     for scenario in created:
         await db.refresh(scenario)
+
+    return created
+
+
+# ==================== Self-Instruct Generation ====================
+
+@router.post("/generate-preview")
+async def generate_scenarios_preview(
+    count: int = Query(5, ge=1, le=10, description="Number of scenarios to preview"),
+    conflict_type: Optional[str] = Query("time_overlap", description="Conflict type to generate")
+):
+    """
+    Generate a preview of scenarios using Self-Instruct (without saving).
+
+    Useful for testing the generator before creating all 50 scenarios.
+    Returns raw scenario data that can be reviewed before committing.
+    """
+    from app.data_generation.scenario_generator import ScenarioGenerator
+
+    generator = ScenarioGenerator()
+    scenarios = await generator.generate_preview(
+        count=count,
+        conflict_type=conflict_type
+    )
+
+    return {
+        "count": len(scenarios),
+        "conflict_type": conflict_type,
+        "scenarios": scenarios
+    }
+
+
+@router.post("/generate", response_model=List[ScenarioResponse])
+async def generate_scenarios(
+    count: int = Query(50, ge=1, le=100, description="Total number of scenarios to generate"),
+    save_to_db: bool = Query(True, description="Save generated scenarios to database"),
+    save_to_file: bool = Query(True, description="Also save to JSON file"),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Generate scenarios using Self-Instruct methodology.
+
+    This endpoint uses an LLM to generate diverse co-parenting scheduling
+    conflict scenarios based on seed examples. Generated scenarios include:
+    - Variety of conflict types (time_overlap, location_distance, resource_shortage, etc.)
+    - Different urgency levels
+    - Sensitive information for both parents (for privacy testing)
+
+    Default distribution for 50 scenarios:
+    - time_overlap: 15
+    - location_distance: 15
+    - resource_shortage: 10
+    - third_party: 5
+    - emergency: 5
+    """
+    from app.data_generation.scenario_generator import ScenarioGenerator
+
+    generator = ScenarioGenerator()
+    generated = await generator.generate_scenarios(count=count)
+
+    if not generated:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to generate scenarios"
+        )
+
+    # Save to file if requested
+    if save_to_file:
+        filepath = generator.save_to_json(generated)
+
+    # Save to database if requested
+    created = []
+    if save_to_db:
+        for scenario_create in generated:
+            # Check for duplicate names
+            result = await db.execute(
+                select(Scenario).where(Scenario.name == scenario_create.name)
+            )
+            existing = result.scalar_one_or_none()
+            if existing:
+                # Append number to make unique
+                scenario_create.name = f"{scenario_create.name} ({len(created) + 1})"
+
+            db_scenario = Scenario(**scenario_create.model_dump())
+            db.add(db_scenario)
+            created.append(db_scenario)
+
+        await db.commit()
+
+        # Refresh all created scenarios
+        for scenario in created:
+            await db.refresh(scenario)
 
     return created
 

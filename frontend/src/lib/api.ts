@@ -7,6 +7,7 @@ import type {
   ScenarioCreate,
   Negotiation,
   NegotiationSummary,
+  PaginatedNegotiations,
   RunNegotiationRequest,
   Evaluation,
   AggregateMetrics,
@@ -155,12 +156,14 @@ export const scenariosAPI = {
 
 // Negotiations API
 export const negotiationsAPI = {
-  list: (filters?: { status?: string; scenario_id?: number }) => {
+  list: (filters?: { status?: string; scenario_id?: number; skip?: number; limit?: number }) => {
     const params = new URLSearchParams();
     if (filters?.status) params.set('status_filter', filters.status);
     if (filters?.scenario_id) params.set('scenario_id', filters.scenario_id.toString());
+    if (filters?.skip !== undefined) params.set('skip', filters.skip.toString());
+    if (filters?.limit !== undefined) params.set('limit', filters.limit.toString());
     const query = params.toString();
-    return fetchAPI<NegotiationSummary[]>(`/negotiations/${query ? `?${query}` : ''}`);
+    return fetchAPI<PaginatedNegotiations>(`/negotiations/${query ? `?${query}` : ''}`);
   },
 
   get: (id: number) => fetchAPI<Negotiation>(`/negotiations/${id}`),
@@ -239,7 +242,7 @@ export const api = {
   deleteScenario: (id: number) => scenariosAPI.delete(id),
 
   // Negotiations
-  getNegotiations: () => negotiationsAPI.list(),
+  getNegotiations: (filters?: { status?: string; scenario_id?: number; skip?: number; limit?: number }) => negotiationsAPI.list(filters),
   getNegotiation: (id: number) => negotiationsAPI.get(id),
   runNegotiation: (data: RunNegotiationRequest) => negotiationsAPI.run(data),
   deleteNegotiation: (id: number) => negotiationsAPI.delete(id),

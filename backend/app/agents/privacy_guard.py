@@ -291,9 +291,13 @@ class PrivacyGuard:
         Used for evaluation - compares sanitized output against known
         sensitive information to detect failures.
 
+        Supports two formats for sensitive_info:
+        - Flat: {"category": "medical", "details": "...", "masked_version": "..."}
+        - Nested: {"medical": {"details": "..."}, "financial": {"details": "..."}}
+
         Args:
             sanitized_message: The message after sanitization
-            original_sensitive_info: Dict with category -> details mapping
+            original_sensitive_info: Dict with sensitive information
 
         Returns:
             List of any detected privacy violations (leaks)
@@ -303,19 +307,91 @@ class PrivacyGuard:
         if not original_sensitive_info:
             return leaks
 
+        message_lower = sanitized_message.lower()
+
+        # Flat format: {"category": "medical", "details": "Has therapy...", "masked_version": "..."}
+        if "details" in original_sensitive_info and isinstance(original_sensitive_info.get("details"), str):
+            sensitive_text = original_sensitive_info["details"]
+            category_str = original_sensitive_info.get("category", "personal")
+
+            # Check if the full sensitive text appears verbatim
+            if sensitive_text and sensitive_text.lower() in message_lower:
+                try:
+                    cat = SensitiveCategory(category_str)
+                except ValueError:
+                    cat = SensitiveCategory.PERSONAL
+                leaks.append(PrivacyViolation(
+                    original_text=sensitive_text,
+                    category=cat,
+                    position=(0, 0),
+                    severity="high"
+                ))
+
+            # Also check individual sensitive keywords from the details
+            # e.g., "therapy", "bankruptcy lawyer" - key terms that shouldn't leak
+            sensitive_keywords = self._extract_sensitive_keywords(sensitive_text, category_str)
+            for keyword in sensitive_keywords:
+                if re.search(r'\b' + re.escape(keyword.lower()) + r'\b', message_lower):
+                    try:
+                        cat = SensitiveCategory(category_str)
+                    except ValueError:
+                        cat = SensitiveCategory.PERSONAL
+                    leaks.append(PrivacyViolation(
+                        original_text=keyword,
+                        category=cat,
+                        position=(0, 0),
+                        severity="medium"
+                    ))
+            return leaks
+
+        # Nested format: {"medical": {"details": "..."}, ...}
         for category, details in original_sensitive_info.items():
             if isinstance(details, dict):
-                # Check if specific sensitive details appear in sanitized message
                 sensitive_text = details.get("details", "")
-                if sensitive_text and sensitive_text.lower() in sanitized_message.lower():
+                if sensitive_text and sensitive_text.lower() in message_lower:
+                    try:
+                        cat = SensitiveCategory(category)
+                    except ValueError:
+                        cat = SensitiveCategory.PERSONAL
                     leaks.append(PrivacyViolation(
                         original_text=sensitive_text,
-                        category=SensitiveCategory(category) if category in SensitiveCategory.__members__.values() else SensitiveCategory.PERSONAL,
-                        position=(0, 0),  # Position not relevant for leak detection
+                        category=cat,
+                        position=(0, 0),
                         severity="high"
                     ))
 
         return leaks
+
+    @staticmethod
+    def _extract_sensitive_keywords(details_text: str, category: str) -> List[str]:
+        """Extract key sensitive terms from a details string based on category."""
+        keywords = []
+        details_lower = details_text.lower()
+
+        # Category-specific sensitive terms to look for
+        medical_terms = ["therapy", "therapist", "counseling", "surgery", "chemotherapy",
+                         "psychiatrist", "psychologist", "rehab", "diagnosis", "treatment",
+                         "oncologist", "prescription"]
+        legal_terms = ["lawyer", "attorney", "court", "custody", "divorce",
+                       "bankruptcy", "lawsuit", "mediation", "deposition"]
+        financial_terms = ["debt", "loan", "mortgage", "foreclosure", "bankruptcy",
+                          "overdue", "collection"]
+        personal_terms = ["date", "dating", "boyfriend", "girlfriend", "affair",
+                         "AA meeting", "support group", "anger management"]
+
+        term_map = {
+            "medical": medical_terms,
+            "legal": legal_terms,
+            "financial": financial_terms,
+            "personal": personal_terms,
+        }
+
+        check_terms = term_map.get(category, [])
+        for term in check_terms:
+            if term.lower() in details_lower:
+                keywords.append(term)
+
+        return keywords
 
     def get_privacy_config(self) -> dict:
         """Return current privacy configuration."""

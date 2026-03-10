@@ -6,7 +6,7 @@ from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from app.database import get_db
 from app.models.scenario import Scenario
@@ -28,27 +28,37 @@ from app.evaluation.metrics import EvaluationMetricsCalculator
 router = APIRouter(prefix="/negotiations", tags=["negotiations"])
 
 
-@router.get("/", response_model=List[NegotiationSummary])
+@router.get("/")
 async def list_negotiations(
     skip: int = 0,
-    limit: int = 100,
+    limit: int = 50,
     status_filter: Optional[NegotiationStatus] = None,
     scenario_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db)
 ):
-    """List all negotiations with optional filtering."""
-    query = select(Negotiation).order_by(Negotiation.created_at.desc())
+    """List negotiations with pagination and optional filtering."""
+    base_query = select(Negotiation)
 
     if status_filter:
-        query = query.where(Negotiation.status == status_filter)
+        base_query = base_query.where(Negotiation.status == status_filter)
     if scenario_id:
-        query = query.where(Negotiation.scenario_id == scenario_id)
+        base_query = base_query.where(Negotiation.scenario_id == scenario_id)
 
-    query = query.offset(skip).limit(limit)
+    # Get total count
+    count_query = select(func.count()).select_from(base_query.subquery())
+    total = (await db.execute(count_query)).scalar()
+
+    # Get paginated results
+    query = base_query.order_by(Negotiation.created_at.desc()).offset(skip).limit(limit)
     result = await db.execute(query)
     negotiations = result.scalars().all()
 
-    return negotiations
+    return {
+        "items": [NegotiationSummary.model_validate(n) for n in negotiations],
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+    }
 
 
 @router.get("/{negotiation_id}", response_model=NegotiationResponse)

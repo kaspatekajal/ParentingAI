@@ -26,6 +26,8 @@ class CalendarEvent:
     location: Optional[str] = None
     description: Optional[str] = None
     is_all_day: bool = False
+    is_flexible: bool = False
+    priority: int = 5
 
     def to_dict(self) -> dict:
         return {
@@ -36,6 +38,8 @@ class CalendarEvent:
             "location": self.location,
             "description": self.description,
             "is_all_day": self.is_all_day,
+            "is_flexible": self.is_flexible,
+            "priority": self.priority,
         }
 
     @classmethod
@@ -355,6 +359,8 @@ class MockCalendarClient:
             location=data.get("location"),
             description=data.get("description"),
             is_all_day=data.get("is_all_day", False),
+            is_flexible=data.get("is_flexible", False),
+            priority=data.get("priority", 5),
         )
         self._events.append(event)
         return event
@@ -381,7 +387,7 @@ class MockCalendarClient:
 
         filtered = [
             e for e in self._events
-            if e.start_time >= start and e.end_time <= end
+            if e.start_time < end and e.end_time > start
         ]
         return sorted(filtered, key=lambda e: e.start_time)[:max_results]
 

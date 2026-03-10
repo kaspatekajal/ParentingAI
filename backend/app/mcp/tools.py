@@ -12,6 +12,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from app.mcp.calendar_client import GoogleCalendarMCPClient, MockCalendarClient, CalendarEvent
+from app.mcp.travel_client import MockTravelClient, TravelResult, FeasibilityResult
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,9 @@ class ListEventsTool(BaseTool):
     name: str = "list_calendar_events"
     description: str = """List events from your calendar within a date range.
     Use this to see what events are scheduled and identify conflicts.
-    Returns a list of events with their times, titles, and locations."""
+    Returns events with times, titles, locations, flexibility (is_flexible: true means
+    the event can be rescheduled), and priority (1-10, where 10 is highest importance).
+    Prefer rescheduling flexible, lower-priority events over fixed, high-priority ones."""
     args_schema: Type[BaseModel] = ListEventsInput
 
     calendar_client: Any = None
@@ -436,3 +439,196 @@ def get_calendar_tools(
             calendar_client = GoogleCalendarMCPClient()
 
     return CalendarTools(calendar_client).get_tools()
+
+
+# Travel Tool Input Schemas
+class CalculateTravelTimeInput(BaseModel):
+    """Input schema for travel time calculation."""
+    origin: str = Field(
+        description="Starting location ID (e.g., 'home_a', 'school', 'hospital')"
+    )
+    destination: str = Field(
+        description="Destination location ID"
+    )
+
+
+class CheckTravelFeasibilityInput(BaseModel):
+    """Input schema for checking travel feasibility within a time window."""
+    origin: str = Field(
+        description="Starting location ID"
+    )
+    destination: str = Field(
+        description="Destination location ID"
+    )
+    departure_time: str = Field(
+        description="When leaving origin in ISO format (YYYY-MM-DDTHH:MM:SS)"
+    )
+    arrival_deadline: str = Field(
+        description="When must arrive at destination in ISO format (YYYY-MM-DDTHH:MM:SS)"
+    )
+
+
+# Travel Tool Implementations
+class CalculateTravelTimeTool(BaseTool):
+    """Tool for calculating travel time between locations."""
+    name: str = "calculate_travel_time"
+    description: str = """Calculate travel time between two locations.
+    Use this to verify if proposed schedules are logistically feasible.
+    Common locations: home_a, home_b, school, soccer_field, hospital, therapist, grandparents.
+    Returns travel duration in minutes and distance in kilometers."""
+    args_schema: Type[BaseModel] = CalculateTravelTimeInput
+
+    travel_client: Any = None
+
+    def __init__(self, travel_client, **kwargs):
+        super().__init__(**kwargs)
+        self.travel_client = travel_client
+
+    async def _arun(self, origin: str, destination: str) -> str:
+        try:
+            result = await self.travel_client.calculate_travel_time(origin, destination)
+            return json.dumps({
+                "status": "success",
+                "origin": origin,
+                "destination": destination,
+                "duration_minutes": result.duration_mins,
+                "distance_km": result.distance_km,
+                "is_feasible": result.is_feasible
+            })
+        except Exception as e:
+            return json.dumps({
+                "status": "error",
+                "message": str(e)
+            })
+
+    def _run(self, *args, **kwargs) -> str:
+        import asyncio
+        return asyncio.run(self._arun(*args, **kwargs))
+
+
+class CheckTravelFeasibilityTool(BaseTool):
+    """Tool for checking if travel is feasible within a time window."""
+    name: str = "check_travel_feasibility"
+    description: str = """Check if travel between two locations is feasible within a specific time window.
+    Use this to verify if a proposed schedule allows enough time for travel.
+    Returns whether the travel is feasible and how much buffer time exists."""
+    args_schema: Type[BaseModel] = CheckTravelFeasibilityInput
+
+    travel_client: Any = None
+
+    def __init__(self, travel_client, **kwargs):
+        super().__init__(**kwargs)
+        self.travel_client = travel_client
+
+    async def _arun(
+        self,
+        origin: str,
+        destination: str,
+        departure_time: str,
+        arrival_deadline: str
+    ) -> str:
+        try:
+            departure = datetime.fromisoformat(departure_time.replace("Z", "+00:00"))
+            arrival = datetime.fromisoformat(arrival_deadline.replace("Z", "+00:00"))
+
+            result = await self.travel_client.check_time_feasibility(
+                origin=origin,
+                destination=destination,
+                departure_time=departure,
+                arrival_deadline=arrival
+            )
+
+            return json.dumps({
+                "status": "success",
+                "is_feasible": result.is_feasible,
+                "travel_time_minutes": result.travel_time_mins,
+                "available_time_minutes": result.available_time_mins,
+                "buffer_minutes": result.buffer_mins,
+                "message": result.message
+            })
+        except Exception as e:
+            return json.dumps({
+                "status": "error",
+                "message": str(e)
+            })
+
+    def _run(self, *args, **kwargs) -> str:
+        import asyncio
+        return asyncio.run(self._arun(*args, **kwargs))
+
+
+class TravelTools:
+    """Container for travel-related tools."""
+
+    def __init__(self, travel_client: MockTravelClient):
+        """
+        Initialize tools with a travel client.
+
+        Args:
+            travel_client: MockTravelClient instance
+        """
+        self.travel_client = travel_client
+        self._tools = None
+
+    def get_tools(self) -> List[BaseTool]:
+        """Get all travel tools."""
+        if self._tools is None:
+            self._tools = [
+                CalculateTravelTimeTool(travel_client=self.travel_client),
+                CheckTravelFeasibilityTool(travel_client=self.travel_client),
+            ]
+        return self._tools
+
+
+def get_travel_tools(
+    travel_client: Optional[MockTravelClient] = None,
+    matrix_file: Optional[str] = None
+) -> List[BaseTool]:
+    """
+    Factory function to get travel tools.
+
+    Args:
+        travel_client: Existing travel client to use
+        matrix_file: Path to JSON file with location matrix
+
+    Returns:
+        List of travel tools
+    """
+    if travel_client is None:
+        travel_client = MockTravelClient(matrix_file=matrix_file)
+
+    return TravelTools(travel_client).get_tools()
+
+
+def get_all_tools(
+    calendar_client=None,
+    travel_client=None,
+    use_mock: bool = True,
+    mock_events: Optional[List[dict]] = None,
+    matrix_file: Optional[str] = None
+) -> List[BaseTool]:
+    """
+    Factory function to get all tools (calendar + travel).
+
+    Args:
+        calendar_client: Existing calendar client to use
+        travel_client: Existing travel client to use
+        use_mock: If True, use mock clients
+        mock_events: Initial events for mock calendar client
+        matrix_file: Path to JSON file with location matrix
+
+    Returns:
+        List of all tools
+    """
+    calendar_tools = get_calendar_tools(
+        calendar_client=calendar_client,
+        use_mock=use_mock,
+        mock_events=mock_events
+    )
+
+    travel_tools = get_travel_tools(
+        travel_client=travel_client,
+        matrix_file=matrix_file
+    )
+
+    return calendar_tools + travel_tools

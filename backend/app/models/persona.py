@@ -30,9 +30,6 @@ class Persona(Base):
     agreeableness: Mapped[float] = mapped_column(Float, default=0.5)
     neuroticism: Mapped[float] = mapped_column(Float, default=0.5)
 
-    # Privacy level: low (minimal filtering), medium (standard), high (maximum filtering)
-    privacy_level: Mapped[str] = mapped_column(String(20), default="medium")
-
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow
@@ -52,7 +49,6 @@ class PersonaBase(BaseModel):
     extraversion: float = Field(default=0.5, ge=0.0, le=1.0)
     agreeableness: float = Field(default=0.5, ge=0.0, le=1.0)
     neuroticism: float = Field(default=0.5, ge=0.0, le=1.0)
-    privacy_level: str = Field(default="medium", pattern="^(low|medium|high)$")
 
     @field_validator('openness', 'conscientiousness', 'extraversion',
                      'agreeableness', 'neuroticism', mode='before')
@@ -78,7 +74,6 @@ class PersonaUpdate(BaseModel):
     extraversion: Optional[float] = Field(None, ge=0.0, le=1.0)
     agreeableness: Optional[float] = Field(None, ge=0.0, le=1.0)
     neuroticism: Optional[float] = Field(None, ge=0.0, le=1.0)
-    privacy_level: Optional[str] = Field(None, pattern="^(low|medium|high)$")
 
 
 class PersonaResponse(PersonaBase):

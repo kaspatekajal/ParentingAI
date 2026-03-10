@@ -21,10 +21,14 @@ class Settings(BaseSettings):
     app_name: str = "Co-Parenting AI Agents"
     debug: bool = False
 
-    # Anthropic API
+    # Anthropic API (for negotiation agents)
     anthropic_api_key: str
     anthropic_model: str = "claude-sonnet-4-20250514"
-    anthropic_model_judge: str = "claude-sonnet-4-20250514"  # Model for LLM-as-Judge
+    anthropic_model_judge: str = "claude-opus-4-20250514"  # Kept for judge.py backward compatibility
+
+    # OpenAI API (for LLM-as-Judge — different model family to avoid self-evaluation bias)
+    openai_api_key: Optional[str] = None
+    openai_model_judge: str = "gpt-5.1"
 
     # Google Calendar OAuth - Parent A
     google_credentials_parent_a: Optional[str] = None  # Path to credentials file for Parent A

@@ -23,7 +23,7 @@ export default function NewNegotiationPage() {
     persona_a_id: 0,
     persona_b_id: 0,
     privacy_level: 'medium' as 'low' | 'medium' | 'high',
-    max_turns: 10,
+    max_turns: 15,
     use_mock_calendar: true,
   });
 

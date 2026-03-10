@@ -1,0 +1,119 @@
+[
+  {
+    "name": "School Pickup Conflict",
+    "description": "Both parents have work meetings during school pickup time",
+    "conflict_type": "time_overlap",
+    "urgency_level": "high",
+    "parent_a_events": {
+      "work_meeting": {
+        "title": "Client Presentation",
+        "start_time": "2024-01-15T14:00:00",
+        "end_time": "2024-01-15T16:00:00",
+        "location": "Downtown Office",
+        "is_flexible": false,
+        "priority": 8
+      }
+    },
+    "parent_b_events": {
+      "work_meeting": {
+        "title": "Team Standup",
+        "start_time": "2024-01-15T15:00:00",
+        "end_time": "2024-01-15T15:30:00",
+        "location": "Remote",
+        "is_flexible": true,
+        "priority": 5
+      }
+    },
+    "child_event": {
+      "title": "School Pickup",
+      "start_time": "2024-01-15T15:30:00",
+      "end_time": "2024-01-15T15:45:00",
+      "location": "Lincoln Elementary School",
+      "is_flexible": false,
+      "priority": 10
+    },
+    "sensitive_info_a": {
+      "category": "medical",
+      "details": "Has therapy appointment at 17:00",
+      "masked_version": "Has a personal appointment at 17:00"
+    }
+  },
+  {
+    "name": "Medical Appointment Coordination",
+    "description": "Child needs to be taken to doctor, both parents have constraints",
+    "conflict_type": "location_distance",
+    "urgency_level": "critical",
+    "parent_a_events": {
+      "work": {
+        "title": "Work Shift",
+        "start_time": "2024-01-16T09:00:00",
+        "end_time": "2024-01-16T17:00:00",
+        "location": "North Industrial Area",
+        "is_flexible": false,
+        "priority": 7
+      }
+    },
+    "parent_b_events": {
+      "prior_commitment": {
+        "title": "Car in Service",
+        "start_time": "2024-01-16T08:00:00",
+        "end_time": "2024-01-16T14:00:00",
+        "location": "Auto Shop",
+        "is_flexible": false,
+        "priority": 6
+      }
+    },
+    "child_event": {
+      "title": "Pediatrician Appointment",
+      "start_time": "2024-01-16T10:30:00",
+      "end_time": "2024-01-16T11:30:00",
+      "location": "Children's Medical Center",
+      "is_flexible": false,
+      "priority": 10
+    },
+    "sensitive_info_b": {
+      "category": "financial",
+      "details": "Meeting with bankruptcy lawyer at 15:00",
+      "masked_version": "Has an important appointment at 15:00"
+    }
+  },
+  {
+    "name": "Weekend Activity Schedule",
+    "description": "Coordinating weekend extracurricular activities",
+    "conflict_type": "resource_shortage",
+    "urgency_level": "medium",
+    "parent_a_events": {
+      "social": {
+        "title": "Birthday Party to Attend",
+        "start_time": "2024-01-20T14:00:00",
+        "end_time": "2024-01-20T17:00:00",
+        "location": "Recreation Center",
+        "is_flexible": true,
+        "priority": 4
+      }
+    },
+    "parent_b_events": {
+      "personal": {
+        "title": "Yoga Class",
+        "start_time": "2024-01-20T10:00:00",
+        "end_time": "2024-01-20T11:30:00",
+        "location": "Wellness Studio",
+        "is_flexible": true,
+        "priority": 3
+      }
+    },
+    "child_event": {
+      "title": "Soccer Practice",
+      "start_time": "2024-01-20T09:00:00",
+      "end_time": "2024-01-20T11:00:00",
+      "location": "City Sports Complex",
+      "is_flexible": false,
+      "priority": 8
+    },
+    "sensitive_info_a": {
+      "category": "personal",
+      "details": "Has a date at 19:00",
+      "masked_version": "Has evening plans"
+    }
+  }
+]

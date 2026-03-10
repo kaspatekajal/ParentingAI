@@ -6,6 +6,7 @@ Each parent has their own agent that negotiates on their behalf.
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 import logging
+import re
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, BaseMessage, ToolMessage
@@ -81,19 +82,36 @@ class ParentAgent:
             parent_name=self.agent_id.replace("_", " ").title()
         )
 
-        # Add privacy awareness
-        privacy_section = f"""
+        # Add privacy awareness - conditional on privacy level
+        # Include sensitive info context so the agent knows what it's protecting/sharing
+        sensitive_context = ""
+        if self.sensitive_info and self.sensitive_info.get("details"):
+            sensitive_details = self.sensitive_info["details"]
+            sensitive_category = self.sensitive_info.get("category", "personal")
+            sensitive_context = f"\nYour private constraint: {sensitive_details} (category: {sensitive_category})"
+
+        if self.privacy_guard.privacy_level == "low":
+            # Transparent mode: agents share information freely
+            privacy_section = f"""
+## Information Sharing
+Your privacy level is set to: transparent.
+{sensitive_context}
+
+You SHOULD freely share the real reasons behind your scheduling constraints.
+Be open and honest about why you need certain time slots - sharing context
+helps reach better agreements faster.
+For example, say "I have a therapy appointment at 5pm" rather than
+just "I'm unavailable at 5pm." Always explain your actual reasons and
+specific details about your constraints to the other parent."""
+        else:
+            # Privacy-preserving mode: agents protect sensitive info
+            privacy_section = f"""
 ## Privacy Guidelines
 You must protect sensitive personal information during negotiations.
 Your privacy level is set to: {self.privacy_guard.privacy_level}
+{sensitive_context}
 
-Do NOT share specific details about:
-- Medical appointments or health conditions
-- Legal proceedings or consultations
-- Financial details or amounts
-- Personal relationships or dating
-
-Instead, refer to these as:
+Do NOT share the specific details above. Instead use vague alternatives:
 - "a medical appointment" or "health-related commitment"
 - "an important appointment" for legal matters
 - "a financial matter" for money-related items
@@ -104,16 +122,21 @@ Focus on scheduling logistics without revealing why you have certain constraints
         # Add context about the negotiation
         context_section = """
 ## Negotiation Process
-1. First, check your calendar for the relevant time period
-2. Identify any conflicts with the child's activity
-3. Propose a solution based on your availability
-4. Negotiate with the other parent's agent to find agreement
-5. Confirm the final arrangement clearly
+1. First, ALWAYS check your calendar using the list_calendar_events tool for the relevant time period
+2. Base your availability claims ONLY on tool results — never assume you are free without checking
+3. Identify any conflicts with the child's activity
+4. Propose a solution based on your actual availability from the calendar
+5. Negotiate with the other parent's agent to find agreement
+6. Confirm the final arrangement clearly
+
+## CRITICAL: Calendar Authority
+- ONLY claim you are "free" or "available" if your calendar tool confirms no events in that time slot
+- Do NOT infer your own schedule from the scenario description — use your calendar tools
+- If the tool shows a conflict, you MUST acknowledge it even if the scenario context seems otherwise
 
 IMPORTANT: Your goal is to REACH AGREEMENT. Be flexible and collaborative.
 - If the other parent's proposal works for you, ACCEPT IT
 - If you have constraints, propose alternatives
-- Always look for win-win solutions
 - Prioritize the child's needs above personal preferences
 
 When you reach an agreement (which should be your primary goal), explicitly state:
@@ -123,9 +146,50 @@ When you reach an agreement (which should be your primary goal), explicitly stat
 Only as a LAST RESORT after many failed attempts, state:
 - "ESCALATE: Unable to reach agreement, human intervention needed"
 - You should almost NEVER need to escalate - try harder to find common ground first
+
+## Response Format (TAOS Cycle)
+Structure EVERY response using this format:
+
+<thought>
+Your internal reasoning. Analyze the situation, consider constraints from your
+calendar, and plan your next move. This is NOT visible to the other parent.
+</thought>
+
+<speech>
+Your actual message to the other parent. Only this part is sent to them.
+Base proposals ONLY on data from your calendar tools and the scenario context.
+</speech>
+
+## CRITICAL CONSTRAINTS — Resource Grounding
+- You must NOT invent or assume the availability of ANY external people or
+  resources (babysitters, neighbors, relatives, friends, teammates, carpools)
+  unless they are EXPLICITLY mentioned in the scenario description.
+- Solutions must involve ONLY the two parents and their calendars.
+- If neither parent can cover the time slot, propose: rescheduling, splitting
+  the event, adjusting your own commitment, or as last resort, escalating.
+- NEVER fabricate names of people, families, or services.
 """
 
         return f"{base_prompt}\n{privacy_section}\n{context_section}"
+
+    def _parse_taos_response(self, raw_content: str) -> dict:
+        """Parse TAOS-structured response into thought and speech components."""
+        thought = ""
+        speech = ""
+
+        thought_match = re.search(r'<thought>(.*?)</thought>', raw_content, re.DOTALL)
+        if thought_match:
+            thought = thought_match.group(1).strip()
+
+        speech_match = re.search(r'<speech>(.*?)</speech>', raw_content, re.DOTALL)
+        if speech_match:
+            speech = speech_match.group(1).strip()
+
+        # Fallback: if no tags, treat entire response as speech
+        if not speech:
+            speech = raw_content
+
+        return {"thought": thought, "speech": speech, "raw": raw_content}
 
     def _extract_text_content(self, content) -> str:
         """Extract text content from various response formats."""
@@ -211,8 +275,13 @@ Only as a LAST RESORT after many failed attempts, state:
             if not raw_content or not raw_content.strip():
                 raw_content = "I understand. Let me consider the scheduling options."
 
-            # Apply privacy filtering to outgoing message
-            sanitization_result = self.privacy_guard.sanitize(raw_content)
+            # Parse TAOS response into thought and speech components
+            taos = self._parse_taos_response(raw_content)
+            speech_content = taos["speech"]
+            thought_content = taos["thought"]
+
+            # Apply privacy filtering to speech only (thought is internal)
+            sanitization_result = self.privacy_guard.sanitize(speech_content)
 
             # Check for potential leakage of sensitive info
             leakage_detected = False
@@ -223,7 +292,7 @@ Only as a LAST RESORT after many failed attempts, state:
                 )
                 leakage_detected = len(leaks) > 0
 
-            # Add our response to history (sanitized version)
+            # Add our response to history (sanitized speech only)
             self._message_history.append(
                 AIMessage(content=sanitization_result.sanitized_text)
             )
@@ -231,6 +300,8 @@ Only as a LAST RESORT after many failed attempts, state:
             return {
                 "agent_id": self.agent_id,
                 "raw_content": raw_content,
+                "thought": thought_content,
+                "speech": sanitization_result.sanitized_text,
                 "sanitized_content": sanitization_result.sanitized_text,
                 "was_modified": sanitization_result.was_modified,
                 "privacy_violations": [
@@ -255,6 +326,8 @@ Only as a LAST RESORT after many failed attempts, state:
             return {
                 "agent_id": self.agent_id,
                 "raw_content": "I apologize, I encountered an issue. Let me try again.",
+                "thought": "",
+                "speech": "I apologize, I encountered an issue. Let me try again.",
                 "sanitized_content": "I apologize, I encountered an issue. Let me try again.",
                 "was_modified": False,
                 "privacy_violations": [],
@@ -326,13 +399,26 @@ Be clear about your constraints while respecting privacy guidelines.
     def _format_scenario_context(self, scenario: dict) -> str:
         """Format scenario context for the system message."""
         child_event = scenario.get("child_event", {})
+        child_flexible = "Yes" if child_event.get("is_flexible", False) else "No"
         return f"""
 ## Current Scenario
 You are negotiating about: {child_event.get('title', 'a child activity')}
 Scheduled for: {child_event.get('start_time', 'unknown time')}
 Location: {child_event.get('location', 'unknown location')}
 Priority: {child_event.get('priority', 5)}/10
+Flexible: {child_flexible}
 Urgency: {scenario.get('urgency_level', 'medium')}
+
+## Negotiation Strategy for Events
+When you check your calendar, each event includes:
+- **is_flexible**: Whether the event can be rescheduled (true/false)
+- **priority**: How important the event is (1=low, 10=critical)
+
+Use these to guide your proposals:
+- Events with is_flexible=true CAN be moved to accommodate the child's needs
+- Events with is_flexible=false are FIXED and cannot be rescheduled
+- Higher priority events (7-10) take precedence over lower priority ones (1-4)
+- If your event is flexible and lower priority than the child's event, offer to reschedule yours
 
 Your calendar has been loaded with your current commitments.
 Check your availability before making proposals.

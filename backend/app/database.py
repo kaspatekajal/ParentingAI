@@ -4,7 +4,7 @@ Database configuration and session management using SQLAlchemy async.
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 from app.config import get_settings
 
@@ -52,6 +52,19 @@ async def init_db():
     """Initialize database tables."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+
+    # Add new columns to existing tables if missing
+    # (SQLite's ALTER TABLE ADD COLUMN fails if column already exists)
+    new_columns = [
+        ("human_annotations", "resource_hallucinated", "BOOLEAN DEFAULT 0"),
+        ("human_annotations", "hallucinated_resources", "TEXT"),
+    ]
+    async with engine.begin() as conn:
+        for table, col_name, col_def in new_columns:
+            try:
+                await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"))
+            except Exception:
+                pass  # Column already exists
 
 
 async def close_db():
